@@ -1,0 +1,28 @@
+# Reads the public like count of a Roblox experience and keeps it in likes.json
+name: likes
+on:
+  schedule:
+    - cron: "4,14,24,34,44,54 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: likes
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UNIVERSE: "10795042656"
+      FILE: repos/${{ github.repository }}/contents/likes.json
+    steps:
+      - run: |
+          set -euo pipefail
+          curl -sS --fail --max-time 30 --retry 3 "https://games.roblox.com/v1/games/votes?universeIds=$UNIVERSE" -o votes.json
+          # only a whole number, and only for our game; the date changes once a day and keeps the schedule alive
+          jq -ce --argjson id "$UNIVERSE" --arg day "$(date -u +%F)" \
+            '.data[0] | select(.id == $id and (.upVotes | type) == "number" and .upVotes >= 0 and .upVotes == (.upVotes | floor)) | {data: [{id, upVotes}], day: $day}' votes.json > likes.json
+          cat likes.json
+          gh api "$FILE" > old.json
+          if [ "$(jq -r .content old.json | base64 -d)" = "$(cat likes.json)" ]; then echo "no changes"; exit 0; fi
+          gh api -X PUT "$FILE" -f message="likes: $(jq .data[0].upVotes likes.json)" -f content="$(base64 -w0 likes.json)" -f sha="$(jq -r .sha old.json)" --silent
